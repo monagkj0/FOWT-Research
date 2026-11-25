@@ -1,0 +1,20 @@
+# Research folders to exclude
+/FOWT Lit Review/
+/ERA5 Data/
+/Hourly_Results/
+/Occurrence Maps/
+/GEBCO_Info/
+/1940-2025 Wind Wave Monthly Power Plots/
+/WEC Power Code (emma)/
+/OLD SCRIPTS/
+# Python temporary files
+__pycache__/
+*.pyc
+
+# Python virtual environments
+.venv/
+venv/
+
+# Local secrets
+.env
+  
