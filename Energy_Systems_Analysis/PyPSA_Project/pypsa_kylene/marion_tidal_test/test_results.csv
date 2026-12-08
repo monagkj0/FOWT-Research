@@ -1,5 +1,5 @@
 tidal_range_scenario_index,tidal_range_scenario_label,tidal_range_cap_cost,system_cost,investment_cost,dispatch_cost,emissions,installed capacity_per_generator_bus,dispatch_per_generator_bus,load_per_generator_bus,battery_load_factor,transmitted energy,curtailment,status
-1,Without WSL,440004.31461905205,32.297289546616476,19.78858198653244,12.508707560088062,999999.9999999648,"zone                             z1            z2           z3  ...           z13           z14         Total
+1,Without WSL,440004.3146,32.29728955,19.78858199,12.50870756,1000000,"zone                             z1            z2           z3  ...           z13           z14         Total
 carrier                                                         ...                                          
 Air Storage                0.000000      0.000000     0.000000  ...    703.024954   3515.124768    6778.19400
 Battery                 2840.794900   2251.032516   101.955879  ...   7708.182842   4268.566009   35606.19000
@@ -93,7 +93,7 @@ Onshore Wind   5.443775e+05  1.078120e+03     114.796953  ...  8.505922e+06  1.5
 Solar PV       2.080474e+06  6.972546e+05  178626.276556  ...  5.667173e+05  1.339255e+06  1.414051e+07
 
 [3 rows x 15 columns]",ok
-2,ME NP,440004.31461905205,32.893332926549824,20.470085520136955,12.423247406417772,999999.99999997,"zone                             z1            z2           z3  ...           z13           z14          Total
+2,ME NP,440004.3146,32.89333293,20.47008552,12.42324741,1000000,"zone                             z1            z2           z3  ...           z13           z14          Total
 carrier                                                         ...                                           
 Air Storage                0.000000      0.000000     0.000000  ...    703.024954   3515.124768    6778.194000
 Battery                 2840.794900   2251.032516   101.955879  ...   7708.182842   4268.566009   35606.190000

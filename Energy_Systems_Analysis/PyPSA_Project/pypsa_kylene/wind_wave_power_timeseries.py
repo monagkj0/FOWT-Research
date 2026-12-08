@@ -15,6 +15,15 @@ SURFACE_ROUGHNESS_M = 0.0002
 WIND_CUT_OUT_M_S = 25.0
 DEFAULT_WIND_CAPACITY_MW = 15.0
 
+
+DATA_ROOT = Path(r"C:\Users\sedm8052\Documents\FOWT Research")
+LOCATION = "Havbredey Scotland"  # Used for default output filename and reading long-term WEC data
+df_long_term = pd.read_csv(DATA_ROOT / "Hourly_Results" / f"{LOCATION}_hourly_WEC.csv",usecols=["WEC_Power"])
+
+WAVE_CAPACITY_KW = df_long_term["WEC_Power"].quantile(0.95) / 1000
+
+print(f"WEC rated power: {WAVE_CAPACITY_KW:.2f} kW")
+
 WIND_SPEED_CURVE_M_S = np.array([
     3.544724567, 4.039868276, 4.38646988, 5.244718472, 5.805880335,
     7.274808184, 7.703931221, 8.265095602, 8.479655861, 8.809751668,
@@ -103,8 +112,26 @@ def calculate_wave_power(
     if np.any(np.diff(frequencies) <= 0):
         raise ValueError("'omega' values in the .npz file must be unique.")
 
-    hs_bins = np.arange(0, 10.5, 0.5)
-    tp_bins = np.arange(0, 22.5, 0.5)
+    # Identify valid paired wave observations
+    hs = swh.to_numpy(dtype=float)
+    tp = peak_period.to_numpy(dtype=float)
+
+    valid = np.isfinite(hs) & np.isfinite(tp) & (hs >= 0) & (tp > 0)
+
+    if not valid.any():
+        raise ValueError("No valid paired wave observations.")
+
+    # Bin widths
+    hs_step = 0.5
+    tp_step = 0.5
+
+    # Dynamic bin ranges
+    n_hs = max(1, int(np.ceil(hs[valid].max() / hs_step)))
+    n_tp = max(1, int(np.ceil(tp[valid].max() / tp_step)))
+
+    hs_bins = np.arange(n_hs + 1) * hs_step
+    tp_bins = np.arange(n_tp + 1) * tp_step
+
     hs_centers = (hs_bins[:-1] + hs_bins[1:]) / 2
     tp_centers = (tp_bins[:-1] + tp_bins[1:]) / 2
     power_by_sea_state_w = np.zeros((hs_centers.size, tp_centers.size))
@@ -156,14 +183,32 @@ def create_timeseries(
     wind_power, wind_capacity_factor = calculate_wind_power(
         data["Wind_100m"], wind_capacity_mw
     )
-    wave_power_kw = calculate_wave_power(data["SWH"], data["T_p"], response_file)
+    # Calculate wave power and clip to the rated capacity
+    wave_power_raw_kw = calculate_wave_power(data["SWH"], data["T_p"], response_file)
+    wave_power_kw = wave_power_raw_kw.clip(upper=wave_capacity_kw)
+    wave_capacity_factor = wave_power_kw / wave_capacity_kw
+
+    wave_power_mw = wave_power_kw / 1000
+    wave_capacity_mw = wave_capacity_kw / 1000
+
+    # Combined wind and wave power
+    combined_power_mw = wind_power + wave_power_mw
+
+    # Total installed capacity
+    combined_capacity_mw = wind_capacity_mw + wave_capacity_mw
+
+    # Combined capacity factor
+    combined_capacity_factor = (combined_power_mw / combined_capacity_mw)
 
     return pd.DataFrame(
         {
             "Wind_Power_MW": wind_power,
             "Wind_Capacity_Factor": wind_capacity_factor,
+            "Wave_Power_Unconstrained_kW": wave_power_raw_kw,
             "Wave_Power_kW": wave_power_kw,
-            "Wave_Capacity_Factor": wave_power_kw / wave_capacity_kw,
+            "Wave_Capacity_Factor": wave_capacity_factor,
+            "Combined_Power_MW": combined_power_mw,
+            "Combined_Capacity_Factor": combined_capacity_factor,
         },
         index=data.index,
     )
@@ -179,8 +224,8 @@ def main() -> None:
     parser.add_argument(
         "--wave-capacity-kw",
         type=float,
-        required=True,
-        help="Installed/rated wave power capacity in kW, used for capacity factor.",
+        default=WAVE_CAPACITY_KW,
+        help=f"Installed/rated wave power capacity in kW (default: {WAVE_CAPACITY_KW:g}).",
     )
     parser.add_argument(
         "--wind-capacity-mw",
@@ -191,8 +236,8 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path("Havbredey_Scotland_2025_power.csv"),
-        help="Output CSV path (default: Havbredey_Scotland_2025_power.csv).",
+        default=Path(f"{LOCATION.replace(' ', '_')}_2025_power.csv"),
+        help=f"Output CSV path (default: {LOCATION.replace(' ', '_')}_2025_power.csv).",
     )
     args = parser.parse_args()
 
@@ -211,4 +256,4 @@ def main() -> None:
 if __name__ == "__main__":
     main()
 
-## python wind_wave_power_timeseries.py "wind.nc file path" "wave.nc file path" "wec.npz file path" --wave-capacity-kw 800
+### python wind_wave_power_timeseries.py "wind.nc file path" "wave.nc file path" "wec.npz file path"
