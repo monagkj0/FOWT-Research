@@ -3,6 +3,8 @@
 /ERA5 Data/
 /Hourly_Results/
 /Occurrence Maps/
+/Wave_Scatter_Diagrams/
+/Occurrence_Matrices/
 /GEBCO_Info/
 /1940-2025 Wind Wave Monthly Power Plots/
 /WEC Power Code (emma)/
@@ -12,8 +14,7 @@ __pycache__/
 *.pyc
 
 # Python virtual environments
-.venv/
-venv/
+.venv*/
 
 # Local secrets
 .env

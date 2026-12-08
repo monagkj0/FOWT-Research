@@ -334,8 +334,9 @@ if RUN:
         print(f"Starting scenario {iteration_idx} with label '{scenario_label}'")
         network = pickle.loads(blob)                                               # clone base network, top then add scenario specific aspects next
 
-        if tidal_profile is not None: #CHANGE TO WAVE WHEN USING WAVE DATA (?)
-            network.add("Generator",f"Tidal Range z1",bus="z1",p_nom_extendable=True, p_max_pu=tidal_profile,carrier="Tidal Range",
+        if tidal_profile is not None: #CHANGE TO WAVE 
+            network.add("Generator",f"Tidal Range z1",bus="z1",p_nom_extendable=True, 
+                        p_max_pu=tidal_profile,carrier="Tidal Range",
                         p_nom_max=2500, p_nom_min=2500,
                         capital_cost=cap_tidal_range, marginal_cost=0)
         

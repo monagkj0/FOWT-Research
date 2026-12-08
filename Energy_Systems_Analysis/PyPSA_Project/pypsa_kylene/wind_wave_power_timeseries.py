@@ -72,7 +72,7 @@ def calculate_wind_power(
         left=0.0,
         right=rated_capacity_mw,
     )
-    #power_mw = np.minimum(power_mw, rated_capacity_mw)
+    power_mw = np.minimum(power_mw, rated_capacity_mw)
     power_mw[wind_hub >= WIND_CUT_OUT_M_S] = 0.0
     power_mw[wind_hub.isna()] = np.nan
     capacity_factor = power_mw / rated_capacity_mw

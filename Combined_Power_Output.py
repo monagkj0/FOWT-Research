@@ -4,11 +4,14 @@ from scipy.io import loadmat
 import pandas as pd
 import numpy as np
 import matplotlib.pyplot as plt
+plt.rcParams["svg.fonttype"] = "none"
+plt.rcParams["pdf.fonttype"] = 42
 from scipy.integrate import quad
 from scipy.optimize import brentq
 from Load_cds_data import make_dataframe
 from scipy.integrate import simpson
-
+from wave_occurrence import (calculate_occurrence_matrix, save_occurrence_matrix,plot_wave_scatter)
+from datetime import datetime 
 
 # =====================================================
 # constants and file setup
@@ -17,6 +20,7 @@ from scipy.integrate import simpson
 g = 9.81  # m/s^2
 rho = 1.225  # kg/m^3 for wind calculations
 
+run_id = datetime.now().strftime("%Y-%m-%d")
 DATA_ROOT = Path(r"C:\Users\sedm8052\Documents\FOWT Research")
 
 # Copy of reference workbook containing Analysis_Config
@@ -25,8 +29,15 @@ SITE_SHEET = "Analysis_Config"
 
 # Output folders
 output_dir = DATA_ROOT / "Hourly_Results"
-output_dir.mkdir(exist_ok=True)
+occurrence_dir = DATA_ROOT / "Occurrence_Matrices"
+scatter_dir = DATA_ROOT / "Wave_Scatter_Diagrams"
 
+output_dir.mkdir(exist_ok=True)
+occurrence_dir.mkdir(exist_ok=True)
+scatter_dir.mkdir(exist_ok=True)
+
+PLOT_WAVE_SCATTER = True
+SAVE_OCCURRENCE_MATRICES = True
 
 # =====================================================
 # Read site information
@@ -127,23 +138,23 @@ def wavenumber(omega, h, g):
     return brentq(f, k_lower * (1 - 1e-9), k_upper * (1 + 1e-9))
 
 
-def calculate_wec_power(df, npz_file, h, location):
-
+def calculate_wec_power(df, npz_file, h, location, occurrence_data):
+    
+    if occurrence_data is None:
+        raise ValueError("Occurrence matrix is unavailable")
+    
     #### input values ####
 
     Hs_values = np.array(df['SWH'])
     Tp_values = np.array(df['T_p'])
-    bins_Hs = np.arange(0, 10 + 0.5, 0.5)  # Creates bins of width 0.5m
-    bins_Tp = np.arange(0, 22 + 0.5, 0.5)  # Creates bins of width 0.5s
 
-    ###### bin data, create occurrence matrix, find power #######
+    (f_ij, bins_Hs, bins_Tp, Hs_centers, Tp_centers) = occurrence_data
 
-    M = len(bins_Hs) - 1
-    N = len(bins_Tp) - 1
+    M, N = f_ij.shape
+    P_ij = np.zeros((M, N)) # power matrix for each sea state
+    P_mean = 0
 
-    P_ij = np.zeros((M, N))  # power matrix for each sea state
-
-    # Remove invalid observations, keeping Hs and Tp paired
+# Valid observations for hourly power assignment
     valid = (
         np.isfinite(Hs_values) &
         np.isfinite(Tp_values) &
@@ -151,27 +162,8 @@ def calculate_wec_power(df, npz_file, h, location):
         (Tp_values > 0)
     )
 
-    Hs_valid = Hs_values[valid]
-    Tp_valid = Tp_values[valid]
-
-    if len(Hs_valid) == 0:
-        raise ValueError("No valid paired Hs and Tp observations")
-
-    # Count occurrences of each sea state
-    counts, _, _ = np.histogram2d(
-        Hs_valid,
-        Tp_valid,
-        bins=[bins_Hs, bins_Tp]
-    )
-
-    f_ij = counts / len(Hs_valid)  # Convert to percentage of all valid observations, occurrence matrix
-
-    print("Occurrence matrix shape:", f_ij.shape)
-    print("Total percentage:", np.sum(f_ij))
-
-    P_mean = 0
-    Hs_centers = (bins_Hs[:-1] + bins_Hs[1:]) / 2
-    Tp_centers = (bins_Tp[:-1] + bins_Tp[1:]) / 2
+    if not np.any(f_ij > 0):
+        raise ValueError("No valid sea states within matrix limits")
 
     # Find the bin with the highest occurrence probability
     i_max, j_max = np.unravel_index(
@@ -265,26 +257,47 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
             "Location": site,
             "Latitude": lat,
             "Longitude": lon,
-            "Depth": h,
             "Mean WEC power (W)": np.nan,
             "Mean WEC power (kW)": np.nan,
-            #"Hourly mean WEC power (W)": np.nan,
-            "Mean wind power (MW)": np.nan,
-            "Capacity factor (%)": np.nan,
-            "Annual energy (GWh)": np.nan,
-            "Wind Speed-Hs correlation": np.nan,
-            "Wind Speed-Tp correlation": np.nan,
-            #"Wind Speed-MWP correlation": np.nan,
-            "Hs-Tp correlation": np.nan,
-            #"Wind-Hs correlation": np.nan,
-            "Wind-WEC power correlation": np.nan,
+            "Maximum WEC power (kW)": np.nan,
+            "WEC capacity factor (%)": np.nan,
             "Valid WEC hours": 0,
             "Missing WEC hours": np.nan,
             "Geometry": "",
+            "Mean wind power (MW)": np.nan,
+            "FOWT Capacity factor (%)": np.nan,
+            "Annual energy (GWh)": np.nan,
+            "Wind Speed-Hs correlation": np.nan,
+            "Wind Speed-Tp correlation": np.nan,
+            "Hs-Tp correlation": np.nan,
+            "Wind-WEC power correlation": np.nan,
             "WEC status": "Not run - ERA5 data error",
             "Wind status": f"Failed: {error}"
         })
+    
         continue
+
+
+    # -------------------------------------------------
+    # Wave occurrence matrix and scatter diagram
+    # -------------------------------------------------
+
+    occurrence_data = None
+
+    try:
+
+        occurrence_data = calculate_occurrence_matrix(df)
+        (f_ij, bins_Hs, bins_Tp, Hs_centers,Tp_centers) = occurrence_data
+
+        if SAVE_OCCURRENCE_MATRICES:
+            save_occurrence_matrix(f_ij, Hs_centers, Tp_centers, site, occurrence_dir)
+
+        if PLOT_WAVE_SCATTER:
+            plot_wave_scatter(f_ij, bins_Hs, bins_Tp, Hs_centers, Tp_centers, site, scatter_dir)
+
+    except Exception as error:
+
+        print(f"OCCURRENCE ERROR for {site}: {error}")
 
     # -------------------------------------------------
     # Wind power calculations (from Wind_Power_Output.py)
@@ -358,10 +371,9 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
             bins=bins
         )
         probability = counts / counts.sum()
-        power_bins = np.interp(
-            bin_centers, U_curve,
-            P_curve, left=0.0, right=rated_power
-        )
+        power_bins = np.interp(bin_centers, U_curve,P_curve, left=0.0, right=rated_power)
+        power_bins[bin_centers >= cut_out] = 0.0
+
         mean_power = np.sum(probability * power_bins)
 
         capacity_factor = 100 * mean_power / rated_power
@@ -395,6 +407,8 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
 
     wec_status = "Success"
     P_mean = np.nan
+    P_max = np.nan
+    wec_capacity_factor = np.nan
     hourly_mean = np.nan
     missing_hours = np.nan
     npz_file = None
@@ -433,14 +447,37 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
         print("Geometry:", npz_file.name)
 
         (df, P_mean, f_ij, P_ij, bins_Hs, bins_Tp,
-         Hs_centers, Tp_centers) = calculate_wec_power(df, npz_file, h, site)
+         Hs_centers, Tp_centers) = calculate_wec_power(df, npz_file, h, site, occurrence_data)
 
         # Check hourly results
         hourly_mean = df["WEC_Power"].mean()
         missing_hours = df["WEC_Power"].isna().sum()
 
+        # Validate occurrence matrix
+        if not np.isclose(f_ij.sum(), 1.0):
+            print("WARNING: Occurrence matrix does not sum to 1")
+
+        # Validate WEC mean power
+        if np.isclose(P_mean, hourly_mean, rtol=1e-8):
+            print("WEC power validation: PASSED")
+        else:
+            print("WARNING: WEC power means do not agree")
+
+        print(f"Power difference: {P_mean - hourly_mean:.6f} W")
+
+        # Maximum generated WEC power (W)
+        P_max = df["WEC_Power"].max()
+
+        # WEC capacity factor based on maximum generated power
+        if np.isfinite(P_max) and P_max > 0:
+            wec_capacity_factor = 100 * P_mean / P_max
+        else:
+            wec_capacity_factor = np.nan
+
         print(f"Mean WEC power: {P_mean:.2f} W")
         print(f"Mean WEC power: {P_mean / 1000:.4f} kW")
+        print(f"Maximum WEC power: {P_max / 1000:.4f} kW")
+        print(f"WEC capacity factor: {wec_capacity_factor:.2f}%")
         print(f"Hourly mean: {hourly_mean:.2f} W")
         print(f"Missing hours: {missing_hours}")
 
@@ -489,12 +526,14 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
         "Longitude": lon,
         "Mean WEC power (W)": P_mean,
         "Mean WEC power (kW)": P_mean / 1000 if np.isfinite(P_mean) else np.nan,
+        "Maximum WEC power (kW)": P_max / 1000 if np.isfinite(P_max) else np.nan,
+        "WEC capacity factor (%)": wec_capacity_factor,
         #"Hourly mean WEC power (W)": hourly_mean,
         "Valid WEC hours": df["WEC_Power"].count() if "WEC_Power" in df.columns else 0,
         "Missing WEC hours": missing_hours,
         "Geometry": npz_file.name if npz_file is not None else "",
         "Mean wind power (MW)": mean_power,
-        "Capacity factor (%)": capacity_factor,
+        "FOWT Capacity factor (%)": capacity_factor,
         "Annual energy (GWh)": mean_power * 8760 / 1000 if np.isfinite(mean_power) else np.nan,
         "Wind Speed-Hs correlation": wind_r1,
         "Wind Speed-Tp correlation": wind_r2,
@@ -513,7 +552,12 @@ for site, folder_name, lat, lon, h, npz_filename, npz_path in sites:
 
 results_df = pd.DataFrame(results)
 
-print(results_df())
+summary_file = DATA_ROOT / f"Global_Combined_Power_Summary_{run_id}.csv"
+results_df.to_csv(summary_file, index=False)
+print(f"\nSaved global summary: {summary_file}")
+
+
+print(results_df)
 
 # =====================================================
 # PLOT GLOBAL FOWT POWER CURVES 
@@ -543,8 +587,7 @@ print(results_df())
 
 # plt.tight_layout()
 # plt.savefig(
-#     "Global_FOWT_Power_Curves.png",
-#     dpi=300,
+#     "Global_FOWT_Power_Curves.svg",
 #     bbox_inches="tight"
 # )
 # plt.show()
@@ -574,8 +617,8 @@ plt.grid(axis="y", alpha=0.3)
 
 plt.tight_layout()
 plt.savefig(
-    "Global_FOWT_Mean_Power_Bar_Chart.png",
-    dpi=300
+    "Global_FOWT_Mean_Power_Bar_Chart.svg",
+    bbox_inches="tight"
 )
 plt.show()
 
@@ -600,14 +643,11 @@ plt.grid(axis="y", alpha=0.3)
 
 plt.tight_layout()
 plt.savefig(
-    "Global_WEC_Mean_Power_Bar_Chart.png",
-    dpi=300
+    "Global_WEC_Mean_Power_Bar_Chart.svg",
+    bbox_inches="tight"
 )
 plt.show()
 
-
-#summary_file = DATA_ROOT / "Global_Combined_Power_Summary1.csv"
-#results_df.to_csv(summary_file, index=False)
 
 print("\nFINAL COMBINED SITE COMPARISON")
 print(results_df.to_string(index=False))
