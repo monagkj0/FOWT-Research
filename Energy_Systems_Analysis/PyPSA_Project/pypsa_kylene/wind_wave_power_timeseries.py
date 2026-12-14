@@ -17,10 +17,11 @@ DEFAULT_WIND_CAPACITY_MW = 15.0
 
 
 DATA_ROOT = Path(r"C:\Users\sedm8052\Documents\FOWT Research")
-LOCATION = "Havbredey Scotland"  # Used for default output filename and reading long-term WEC data
+LOCATION = "Celtic Sea UK"  # Used for default output filename and reading long-term WEC data
+YEAR = 2020  # Used for default output filename and reading long-term WEC data
 df_long_term = pd.read_csv(DATA_ROOT / "Hourly_Results" / f"{LOCATION}_hourly_WEC.csv",usecols=["WEC_Power"])
 
-WAVE_CAPACITY_KW = df_long_term["WEC_Power"].quantile(0.95) / 1000
+WAVE_CAPACITY_KW = df_long_term["WEC_Power"].quantile(0.95) / 1000           #set WEC rated power to 95th percentile of long-term WEC power data (kW)
 
 print(f"WEC rated power: {WAVE_CAPACITY_KW:.2f} kW")
 
@@ -236,8 +237,8 @@ def main() -> None:
     parser.add_argument(
         "--output",
         type=Path,
-        default=Path(f"{LOCATION.replace(' ', '_')}_2025_power.csv"),
-        help=f"Output CSV path (default: {LOCATION.replace(' ', '_')}_2025_power.csv).",
+        default=Path(f"{LOCATION.replace(' ', '_')}_{YEAR}_power.csv"),
+        help=f"Output CSV path (default: {LOCATION.replace(' ', '_')}_{YEAR}_power.csv).",
     )
     args = parser.parse_args()
 

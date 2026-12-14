@@ -1,4 +1,4 @@
-# -*- coding: utf-8 -*-
+ # -*- coding: utf-8 -*-
 """
 Created on Thu Feb 20 12:08:36 2025
 PyPSA-UK model, running 2040 case, with capacity expansion of tidal stream, offshore wind and battery storage
@@ -30,8 +30,15 @@ import importlib
 import logging
 from pathlib import Path
 
-output_plots = Path(__file__).resolve().parent / "output_plots"
-output_plots.mkdir(exist_ok=True)
+hybrid_cost_case = "max_hybrid_cost"  # Choose "min_hybrid_cost" or "max_hybrid_cost".
+if hybrid_cost_case not in {"min_hybrid_cost", "max_hybrid_cost"}:
+    raise ValueError(f"Unsupported hybrid cost case: {hybrid_cost_case}")
+
+output_plots = Path(__file__).resolve().parent / "output" / hybrid_cost_case
+output_plots.mkdir(parents=True, exist_ok=True)
+celtic_zone = "z1"
+data_year = 2020
+run_label = f"celtic_{data_year}_{celtic_zone}_{hybrid_cost_case}"
 
 logger = logging.getLogger("gurobipy")
 logger.propagate = False
@@ -85,29 +92,11 @@ if RUN:
     # hybrid_data_havbredey = pd.read_csv('Havbredey_Scotland_2025_power.csv', usecols=['Time', 'Combined_Capacity_Factor'], date_format='%Y-%m-%d %H:%M:%S', parse_dates=['Time'])    
     #hybrid_data = hybrid_data[~((hybrid_data.index >= 1418) & (hybrid_data.index <= 1441))]  # Remove leap year data (29th February)
 
-    celtic_data_profiles = pd.read_csv("Celtic_Sea_UK_2025_power.csv", usecols=["Wind_Capacity_Factor", "Wave_Capacity_Factor", "Combined_Capacity_Factor"])
-    havbredey_data_profiles = pd.read_csv("Havbredey_Scotland_2025_power.csv", usecols=["Wind_Capacity_Factor", "Wave_Capacity_Factor", "Combined_Capacity_Factor"])
+    celtic_data_profiles = pd.read_csv("Celtic_Sea_UK_2020_power.csv", usecols=["Wind_Capacity_Factor", "Wave_Capacity_Factor", "Combined_Capacity_Factor"])
+    havbredey_data_profiles = pd.read_csv("Havbredey_Scotland_2020_power.csv", usecols=["Wind_Capacity_Factor", "Wave_Capacity_Factor", "Combined_Capacity_Factor"])
+    celtic_data_profiles = celtic_data_profiles[~((celtic_data_profiles.index >= 1418) & (celtic_data_profiles.index <= 1441))]  # Remove leap year data (29th February)
+    havbredey_data_profiles = havbredey_data_profiles[~((havbredey_data_profiles.index >= 1418) & (havbredey_data_profiles.index <= 1441))]  # Remove leap year data (29th February)
 
-    #tidal_range_data = tidal_range_data.iloc[:, :2] # Keep only first scenario for minimum working example
-
-
-    # # Build WSL scenarios directly from the already-hourly optimized file - ONLY FOR TIDAL, REMOVE/MODIFY THIS WHEN USING WAVE DATA
-
-    # time_index = pd.to_datetime(timeseries_data['Time'])
-    # profile_cols = [c for c in tidal_range_data.columns if c.lower() not in ['time', 'date']]
-    # wsl_cases = [('Without WSL', None)]
-    # # wsl_cases = []
-    # for col in profile_cols:
-    #     profile = np.array(tidal_range_data[col], dtype=float)
-    #     if len(profile) != len(time_index):
-    #         raise ValueError(f"Column {col} has {len(profile)} rows, expected {len(time_index)}")
-    #     col_lower = col.lower()
-    #     if '_mp' in col_lower:
-    #         objective_label = 'ME'
-
-    #     pumping_label = 'NP' if 'no_pumping' in col_lower else 'P' if 'pumping' in col_lower else ''
-    #     scenario_label = f"{objective_label} {pumping_label}".strip()
-    #     wsl_cases.append((scenario_label, profile))
 
 # Constants for characteristics of specific technologies
 
@@ -122,14 +111,7 @@ mar_pri_int=300                       #marginal price interconnector
 eff_com_air_cha=0.8                 #efficiency, compressed air charging
 eff_com_air_dis=0.8                 #efficiency, compressed air discharging
 
-# %% HYBRID COSTS, upper limit costs assume no infrastructure savings 
-
-# hybrid_capex=((140+2500+0) + (150 + 3600 +(5800/9)))*1000
-# hybrid_opex= (89000+0+0) + (28300+8300+22500)
-# r_hybrid=0.082                                                      # average of fowt rate = 7.8% and wave rate = 8.4%, from DESNZ cost data
-# n_hybrid=25
-# cap_hybrid = hybrid_capex * (r_hybrid / (1-(1+r_hybrid)**-n_hybrid)) + hybrid_opex 
-# # hybrid_cap_costs = pd.Series(hybrid_cap_costs, index=selected_index_hybrid)
+# %% HYBRID COSTS
 
 floating_wind_capex = (140 + 2500) * 1000                      #£/MW installed - pre-development + construction cost + infrastructure for wind then wave 
 floating_wind_opex = 89000                                     #£/MW/year - fixed O&M + insurance + connection and system use for wind then wave
@@ -146,19 +128,18 @@ cap_wave = wave_capex * (r_wave / (1-(1+r_wave)**-n_wave)) + wave_opex
 total_wind_capacity = 4500 + 1500  # MW
 total_wave_capacity = 103 + 140    # MW
 
-cap_hybrid = (cap_floating_wind * total_wind_capacity
-+ cap_wave * total_wave_capacity
-) / (total_wind_capacity + total_wave_capacity)
+if hybrid_cost_case == "min_hybrid_cost":
+    cap_hybrid = cap_floating_wind * (
+        total_wind_capacity / (total_wind_capacity + total_wave_capacity)
+    )
+else:
+    cap_hybrid = (
+        cap_floating_wind * total_wind_capacity
+        + cap_wave * total_wave_capacity
+    ) / (total_wind_capacity + total_wave_capacity)
 
 hybrid_capital_cost = np.array([cap_hybrid]) #testing just baseline case
 
-
-
-
-
-
-# tidal_range_capital_cost = np.array([0.5,0.75,0.9,1,1.25])*cap_tidal_range #testing multiple cases for tidal range capex
-# index_tidal_range=["low","central low","central high","high","very high"]
 
 snapshots = 8760 # hours in a year
 # %% build base network (everything that remains consistant across sceanrios)
@@ -372,6 +353,7 @@ if RUN:
     results = []
 
     scenario_cases = [
+    ("Baseline", None, None, 0, 0, 0),
     ("Floating Offshore Wind", "Floating Offshore Wind", "Wind_Capacity_Factor", cap_floating_wind, 4500, 1500),
     ("Wave", "Wave", "Wave_Capacity_Factor", cap_wave, 103, 140),
     ("Hybrid", "Hybrid Offshore Wind and Wave", "Combined_Capacity_Factor", cap_hybrid, 4500+103, 1500+140),
@@ -379,28 +361,29 @@ if RUN:
 
     for scenario_label, carrier, profile_column, capital_cost, cap_celtic, cap_havbredey in scenario_cases:
 
-        #for iteration_idx, (scenario_label, tidal_profile) in enumerate(wsl_cases, start=1):
             
         t_start = time.time()
         #print(f"Starting scenario {iteration_idx} with label '{scenario_label}'")
         network = pickle.loads(blob)                                               # clone base network, top then add scenario specific aspects next
 
-        #if tidal_profile is not None: #CHANGE TO WAVE 
-        network.add("Generator",f"Celtic Sea {scenario_label} z1",bus="z1",p_nom_extendable=True, 
-                    p_max_pu=np.array(celtic_data_profiles[profile_column]),carrier=carrier,  
-                    p_nom_max=cap_celtic, p_nom_min=cap_celtic,
-                    capital_cost=capital_cost, marginal_cost=0)
-
-        network.add("Generator",f"Havbredey {scenario_label} z14",bus="z14",p_nom_extendable=True, 
-                        p_max_pu=np.array(havbredey_data_profiles[profile_column]),carrier=carrier,  
-                        p_nom_max=cap_havbredey, p_nom_min=cap_havbredey,
+        # add Celtic Sea and Havbredey generators with the appropriate profiles and capacities
+        if profile_column is not None: 
+            network.add("Generator",f"Celtic Sea {scenario_label} {celtic_zone}",bus=celtic_zone,p_nom_extendable=True,
+                        p_max_pu=np.array(celtic_data_profiles[profile_column]),carrier=carrier,
+                        p_nom_max=cap_celtic, p_nom_min=cap_celtic,
                         capital_cost=capital_cost, marginal_cost=0)
+
+            network.add("Generator",f"Havbredey {scenario_label} z14",bus="z14",p_nom_extendable=True,
+                            p_max_pu=np.array(havbredey_data_profiles[profile_column]),carrier=carrier,
+                            p_nom_max=cap_havbredey, p_nom_min=cap_havbredey,
+                            capital_cost=capital_cost, marginal_cost=0)
         
         try:
-            network.optimize(solver_name="gurobi")    
-        except Exception as e:
-            print(f"Error occurred while optimizing")# scenario '{scenario_label}': {e}")
-            #continue  # Skip to the next scenario if optimization fails
+            network.optimize(solver_name="gurobi")
+        except Exception as exc:
+            raise RuntimeError(
+                f"Optimization failed for '{scenario_label}' with the Celtic Sea attached to {celtic_zone}."
+            ) from exc
 
         system_cost = getattr(network, "objective", None)
         
@@ -615,6 +598,10 @@ if RUN:
             "battery_load_factor": battery_load_factor,
             "transmitted energy": trans_matrix,
             "curtailment": curtailed_energy,
+            "hourly_transmission": network.links_t.p0.copy(),
+            "transmission_capacity": network.links.p_nom.copy(),
+            "hourly_storage_discharge": network.storage_units_t.p_dispatch.copy(),
+            "hourly_storage_soc": network.storage_units_t.state_of_charge.copy(),
             "status": "ok"
         })
 
@@ -622,54 +609,53 @@ if RUN:
         gc.collect()
         print(f"{scenario_label} done in {time.time()-t_start:.1f}s. Objective: {system_cost}")
         # Save time to a log file for each scenario
-        with open("hybrid_times_z1.log", "a") as log_file:
+        with open(output_plots / f"hybrid_times_{run_label}.log", "a") as log_file:
             log_file.write(f"{scenario_label} done in {time.time()-t_start:.1f}s. Objective: {system_cost}\n") 
         
     # save results
-    filename = "results_3_scenarios_celtic_z1.pkl"
+    filename = output_plots / f"results_4_scenarios_{run_label}.pkl"
     with open(filename, "wb") as f:
         pickle.dump(results, f)
 
     # Save results to CSV for easier analysis
     results_df = pd.DataFrame(results)
-    results_df.to_csv("results_3_scenarios_celtic_z1.csv", index=False)
+    results_df.to_csv(output_plots / f"results_4_scenarios_{run_label}.csv", index=False)
 
 # Else, load results from a previously saved file if RUN is False
 else:
     print("RUN flag is set to False. Skipping the optimization runs.")
-    with open("results_3_scenarios_celtic_z1.pkl", "rb") as f:
+    with open(output_plots / f"results_4_scenarios_{run_label}.pkl", "rb") as f:
         results = pickle.load(f)
         results_df = pd.DataFrame(results)
 
-    # # Save results to Excel - first tab has the results summary (from "tidal_range_scenario_index" to "emissions"), and subsequent tabs have the detailed DataFrames for installed capacity, dispatch, load factor, transmitted energy, and curtailment.
-    # with pd.ExcelWriter("pypsa_tidal_range.xlsx") as writer:
-    #     # Save the summary results
-    #     results_excel = results_df.copy()
-    #     results_excel.drop(columns=["installed capacity_per_generator_bus", "dispatch_per_generator_bus", "load_per_generator_bus", "battery_load_factor", "transmitted energy", "curtailment"], inplace=True)
-    #     results_excel.to_excel(writer, sheet_name="Summary", index=False)
+# # Save results to Excel - first tab has the results summary (from "tidal_range_scenario_index" to "emissions"), and subsequent tabs have the detailed DataFrames for installed capacity, dispatch, load factor, transmitted energy, and curtailment.
+with pd.ExcelWriter(output_plots / f"results_4_scenarios_{run_label}.xlsx") as writer:
 
-    #     # Save the detailed DataFrames in separate sheets
-    #     for idx, result in enumerate(results):
-    #         scenario_label = result["tidal_range_scenario_label"]
-    #         installed_capacity_df = result["installed capacity_per_generator_bus"]
-    #         dispatch_df = result["dispatch_per_generator_bus"]
-    #         load_factor_df = result["load_per_generator_bus"]
-    #         battery_load_factor_series = result["battery_load_factor"]
-    #         transmitted_energy_df = result["transmitted energy"]
-    #         curtailment_df = result["curtailment"]
+    # Summary of numerical results
+    summary_cols = [
+        "scenario",
+        "system_cost",
+        "investment_cost",
+        "dispatch_cost",
+        "emissions"
+    ]
 
-    #         installed_capacity_df.to_excel(writer, sheet_name=f"{scenario_label}_Installed_Capacity")
-    #         dispatch_df.to_excel(writer, sheet_name=f"{scenario_label}_Dispatch")
-    #         load_factor_df.to_excel(writer, sheet_name=f"{scenario_label}_Load_Factor")
-    #         if isinstance(battery_load_factor_series, pd.Series):
-    #             battery_load_factor_df = battery_load_factor_series.to_frame(name="Battery Load Factor")
-    #         else:
-    #             battery_load_factor_df = battery_load_factor_series.copy()
-    #             battery_load_factor_df.columns.name = None
-    #             battery_load_factor_df.index.name = "Snapshot"
-    #         battery_load_factor_df.to_excel(writer, sheet_name=f"{scenario_label}_Battery_Load_Factor")
-    #         transmitted_energy_df.to_excel(writer, sheet_name=f"{scenario_label}_Transmitted_Energy")
-    #         curtailment_df.to_excel(writer, sheet_name=f"{scenario_label}_Curtailment")
+    results_df[summary_cols].to_excel(writer, sheet_name="Summary", index=False)
+
+    # Detailed results for each scenario
+    for result in results:
+
+        name = result["scenario"].replace("Floating Offshore Wind", "FOW")
+
+        result["installed capacity_per_generator_bus"].to_excel(writer, sheet_name=f"{name}_Capacity")
+
+        result["dispatch_per_generator_bus"].to_excel(writer, sheet_name=f"{name}_Dispatch")
+
+        result["curtailment"].to_excel(writer, sheet_name=f"{name}_Curtailment")
+
+        result["transmitted energy"].to_excel(writer, sheet_name=f"{name}_Transmission")
+
+        result["load_per_generator_bus"].to_excel(writer, sheet_name=f"{name}_Load_Factor")
 
 ##########################################################################################################################################################################################################################################################################
 ## PLOTTING ##
@@ -754,7 +740,7 @@ else:
     df["curtailment_TWh"] = 0.0
 
 
-fossil_carriers = ['CCGT', 'OCGT', 'Gas Engines', 'Diesel Engines', 'Biomass', 'EfW', 'Hydroelectric', 'CHP']
+fossil_carriers = ['CCGT', 'OCGT', 'Gas engines', 'Diesel engines', 'Biomass', 'EfW', 'Hydroelectric', 'CHP']
 if "dispatch_per_generator_bus" in df.columns:
     df["fossil_generation_TWh"] = df["dispatch_per_generator_bus"].apply(
         lambda x: x.loc[[carrier for carrier in fossil_carriers if carrier in x.index]].sum().sum()/1e6
@@ -764,7 +750,7 @@ if "dispatch_per_generator_bus" in df.columns:
 else:
     df["fossil_generation_TWh"] = 0.0
 
-fossil_fuel_carriers = ['CCGT', 'OCGT', 'Gas Engines', 'Diesel Engines', 'CHP']
+fossil_fuel_carriers = ['CCGT', 'OCGT', 'Gas engines', 'Diesel engines', 'CHP']
 if "dispatch_per_generator_bus" in df.columns:
     df["fossil_fuel_generation_TWh"] = df["dispatch_per_generator_bus"].apply(
         lambda x: x.loc[[carrier for carrier in fossil_fuel_carriers if carrier in x.index], "Total"].sum()/1e6
@@ -784,43 +770,43 @@ plt.rcParams.update({
     'axes.titlesize': PLOT_TITLE_SIZE,
 })
 
-# INSTALLED CAPACITIES COMPARISON - BAR CHARTS
-plt.figure(figsize=(10, 10))
+# # INSTALLED CAPACITIES COMPARISON - BAR CHARTS
+# plt.figure(figsize=(10, 10))
 
-# Floating offshore wind capacity subplot
-plt.subplot(2, 2, 1)
-scenarios = df[scenario_col]
-floating_wind_cap = df["floating_wind_cap_GW"]
-colors = plt.cm.tab10(np.arange(len(scenarios)) % 10)
-plt.bar(scenarios, floating_wind_cap, color=colors, edgecolor='black', linewidth=1.2)
-plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
-plt.title('(a) Floating offshore wind capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
-plt.ylim(bottom=0, top=max(floating_wind_cap) * 1.1)
-plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
-for i, (scenario, value) in enumerate(zip(scenarios, floating_wind_cap)):
-    plt.text(i, value + max(floating_wind_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
+# # Floating offshore wind capacity subplot
+# plt.subplot(2, 2, 1)
+# scenarios = df[scenario_col]
+# floating_wind_cap = df["floating_wind_cap_GW"]
+# colors = plt.cm.tab10(np.arange(len(scenarios)) % 10)
+# plt.bar(scenarios, floating_wind_cap, color=colors, edgecolor='black', linewidth=1.2)
+# plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
+# plt.title('(a) Floating offshore wind capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
+# plt.ylim(bottom=0, top=max(floating_wind_cap) * 1.1)
+# plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
+# for i, (scenario, value) in enumerate(zip(scenarios, floating_wind_cap)):
+#     plt.text(i, value + max(floating_wind_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
 
-# Wave capacity subplot
-plt.subplot(2, 2, 2)
-wave_cap = df["wave_cap_GW"]
-plt.bar(scenarios, wave_cap, color=colors, edgecolor='black', linewidth=1.2)
-plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
-plt.title('(b) Wave capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
-plt.ylim(bottom=0, top=max(wave_cap) * 1.1)
-plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
-for i, (scenario, value) in enumerate(zip(scenarios, wave_cap)):
-    plt.text(i, value + max(wave_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
+# # Wave capacity subplot
+# plt.subplot(2, 2, 2)
+# wave_cap = df["wave_cap_GW"]
+# plt.bar(scenarios, wave_cap, color=colors, edgecolor='black', linewidth=1.2)
+# plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
+# plt.title('(b) Wave capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
+# plt.ylim(bottom=0, top=max(wave_cap) * 1.1)
+# plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
+# for i, (scenario, value) in enumerate(zip(scenarios, wave_cap)):
+#     plt.text(i, value + max(wave_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
 
-# Hybrid capacity subplot
-plt.subplot(2, 2, 3)
-hybrid_cap = df["hybrid_cap_GW"]
-plt.bar(scenarios, hybrid_cap, color=colors, edgecolor='black', linewidth=1.2)
-plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
-plt.title('(c) Hybrid offshore wind and wave capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
-plt.ylim(bottom=0, top=max(hybrid_cap) * 1.1)
-plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
-for i, (scenario, value) in enumerate(zip(scenarios, hybrid_cap)):
-    plt.text(i, value + max(hybrid_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
+# # Hybrid capacity subplot
+# plt.subplot(2, 2, 3)
+# hybrid_cap = df["hybrid_cap_GW"]
+# plt.bar(scenarios, hybrid_cap, color=colors, edgecolor='black', linewidth=1.2)
+# plt.ylabel('Capacity (GW)', fontsize=PLOT_AXIS_LABEL_SIZE)
+# plt.title('(c) Hybrid offshore wind and wave capacity', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
+# plt.ylim(bottom=0, top=max(hybrid_cap) * 1.1)
+# plt.xticks(rotation=30, ha='right', fontsize=PLOT_TICK_LABEL_SIZE)
+# for i, (scenario, value) in enumerate(zip(scenarios, hybrid_cap)):
+#     plt.text(i, value + max(hybrid_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
 
 # Fixed offshore wind capacity subplot
 # plt.subplot(2, 2, 4)
@@ -833,8 +819,51 @@ for i, (scenario, value) in enumerate(zip(scenarios, hybrid_cap)):
 # for i, (scenario, value) in enumerate(zip(scenarios, wind_cap)):
 #     plt.text(i, value + max(wind_cap)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=10)
 
-plt.tight_layout()
-plt.savefig(output_plots / "installed_capacities_3_scenarios_z1.svg", bbox_inches="tight")
+# plt.tight_layout()
+# plt.savefig(output_plots / f"installed_capacities_4_scenarios_{celtic_zone}.svg", bbox_inches="tight")
+# plt.show()
+
+# STORAGE COMPARISON - INSTALLED POWER AND ANNUAL DISCHARGE
+storage_technologies = ["Battery", "Air Storage", "Pumped Hydro", "DSF"]
+
+def _storage_totals(table):
+    if not isinstance(table, pd.DataFrame) or "Total" not in table.columns:
+        return pd.Series(0.0, index=storage_technologies)
+    return table["Total"].reindex(storage_technologies).fillna(0.0)
+
+storage_results = []
+for table in df["installed capacity_per_generator_bus"]:
+    storage_results.append(_storage_totals(table) / 1000)
+
+storage_capacity_gw = pd.DataFrame(storage_results,index=df.index)                      # extracts how much power storage can deliver at any given time in GW
+
+storage_results_discharge = []
+for table in df["dispatch_per_generator_bus"]:
+    storage_results_discharge.append(_storage_totals(table) / 1e6)
+
+storage_discharge_twh = pd.DataFrame(storage_results_discharge,index=df.index,)         #extracts how much energy storage delivered throughout the year in TWh
+
+fig, axes = plt.subplots(1, 2, figsize=(13, 5), sharex=True)
+for ax, storage_values, ylabel, title in [
+    (axes[0], storage_capacity_gw, "Installed storage power (GW)", "Installed storage power"),
+    (axes[1], storage_discharge_twh, "Annual discharge (TWh)", "Annual storage discharge"),
+]:
+    bottom = np.zeros(len(df))
+    for technology in storage_technologies:
+        values = storage_values[technology].to_numpy(dtype=float)
+        ax.bar(df[scenario_col], values, edgecolor='black', linewidth=1.0,bottom=bottom, label=technology)
+        bottom += values
+    ax.set_ylabel(ylabel)
+    ax.set_title(title, fontweight="bold")
+    ax.set_ylim(bottom=0)
+    ax.tick_params(axis="x", labelrotation=25)
+
+for i, total in enumerate(bottom):
+    ax.text(i, total + max(bottom) * 0.01, f"{total:.2f}", ha="center", va="bottom", fontsize=12)
+ax.set_ylim(0, max(bottom) * 1.12)
+axes[1].legend(title="Storage technology")
+fig.tight_layout()
+fig.savefig(output_plots / f"storage_effects_4_scenarios_{run_label}.svg", bbox_inches="tight")
 plt.show()
 
 ########################################################################################################################################################################################################################################################################
@@ -875,7 +904,7 @@ plt.legend(loc='best')
 for i, total in enumerate(dispatch_cost_bn + investment_cost_bn):
     plt.text(i, total + max(dispatch_cost_bn + investment_cost_bn) * 0.01, f'{total:.2f}', ha='center', va='bottom', fontsize=12)
 plt.tight_layout()
-plt.savefig(output_plots / "system_cost_breakdown_3_scenarios_z1.svg", bbox_inches="tight")
+plt.savefig(output_plots / f"system_cost_breakdown_4_scenarios_{run_label}.svg", bbox_inches="tight")
 plt.show()
 
 ########################################################################################################################################################################################################################################################################
@@ -923,7 +952,115 @@ plt.ylim(bottom=0, top=max(curtailment_totals) * 1.1)
 for i, (scenario, value) in enumerate(zip(scenarios, curtailment_totals)):
     plt.text(i, value + max(curtailment_totals)*0.01, f'{value:.2f}', ha='center', va='bottom', fontsize=12)
 plt.tight_layout()
-plt.savefig(output_plots / "curtailment_by_tech_3_scenarios_z1.svg", bbox_inches="tight")
+plt.savefig(output_plots / f"curtailment_by_tech_{run_label}.svg", bbox_inches="tight")
+plt.show()
+
+# TRANSMITTED ENERGY AROUND THE ADDITIONAL RENEWABLE RESOURCE ZONES
+resource_zone_links = {
+    "z1": [("z1 -> z2", "z1-z2", 1), ("z2 -> z1", "z1-z2", -1)],
+    "z6": [
+        ("z6 -> z7", "z6-z7", 1),
+        ("z7 -> z6", "z6-z7", -1),
+        ("z6 -> z9", "z6-z9", 1),
+        ("z9 -> z6", "z6-z9", -1),
+    ],
+}
+transmission_directions = resource_zone_links[celtic_zone] + [
+    ("z14 -> z13", "z13-z14", -1),
+    ("z13 -> z14", "z13-z14", 1),
+]
+transmission_records = []
+for _, result in df.iterrows():
+    hourly_transmission = result["hourly_transmission"]
+    if not isinstance(hourly_transmission, pd.DataFrame):
+        raise ValueError(
+            f"Hourly transmission results are missing for scenario '{result[scenario_col]}'. "
+            "Rerun the model to save hourly_transmission."
+        )
+
+    for direction, link, flow_sign in transmission_directions:
+        if link not in hourly_transmission.columns:
+            raise ValueError(f"Transmission results do not contain link '{link}'.")
+        flow_from_zone = hourly_transmission[link] * flow_sign
+        transmission_records.append({
+            scenario_col: result[scenario_col],
+            "direction": direction,
+            "energy_TWh": flow_from_zone.clip(lower=0).sum() / 1e6,
+        })
+
+transmission_by_direction = pd.DataFrame(transmission_records)
+direction_labels = [direction for direction, _, _ in transmission_directions]
+x = np.arange(len(direction_labels))
+bar_width = 0.8 / len(df)
+fig, ax = plt.subplots(figsize=(12, 6))
+for scenario_index, scenario_label in enumerate(df[scenario_col]):
+    scenario_flows = transmission_by_direction[
+        transmission_by_direction[scenario_col] == scenario_label
+    ].set_index("direction")["energy_TWh"]
+    offset = (scenario_index - (len(df) - 1) / 2) * bar_width
+    ax.bar(
+        x + offset,
+        scenario_flows.reindex(direction_labels).to_numpy(),
+        width=bar_width,
+        label=scenario_label,
+    )
+ax.set_xticks(x)
+ax.set_xticklabels(direction_labels, rotation=25, ha="right")
+ax.set_ylabel("Annual transmitted energy (TWh)")
+ax.set_xlabel("Direction across each zone boundary")
+ax.set_title(f"Annual energy flow near {celtic_zone} and z14")
+ax.legend(title="Scenario")
+ax.set_ylim(bottom=0)
+fig.tight_layout()
+fig.savefig(output_plots / f"transmitted_energy_{run_label}_z14.svg", bbox_inches="tight")
+plt.show()
+
+# TOTAL CURTAILMENT IN RESOURCE AND ADJACENT ZONES
+resource_zone_curtailment_zones = {
+    "z1": ["z1", "z2", "z13", "z14"],
+    "z6": ["z6", "z7", "z9", "z13", "z14"],
+}
+curtailment_zones = resource_zone_curtailment_zones[celtic_zone]
+curtailment_by_zone = []
+for _, result in df.iterrows():
+    curtailment_table = result["curtailment"]
+    if not isinstance(curtailment_table, pd.DataFrame):
+        raise ValueError(
+            f"Curtailment results are missing for scenario '{result[scenario_col]}'."
+        )
+    zone_totals = (
+        curtailment_table.drop(index="Total", errors="ignore")
+        .reindex(columns=curtailment_zones, fill_value=0)
+        .sum(axis=0)
+        / 1e6
+    )
+    curtailment_by_zone.append(zone_totals)
+
+curtailment_by_zone = pd.DataFrame(
+    curtailment_by_zone,
+    index=df.index,
+    columns=curtailment_zones,
+)
+x = np.arange(len(curtailment_zones))
+bar_width = 0.8 / len(df)
+fig, ax = plt.subplots(figsize=(11, 6))
+for scenario_index, scenario_label in enumerate(df[scenario_col]):
+    offset = (scenario_index - (len(df) - 1) / 2) * bar_width
+    ax.bar(
+        x + offset,
+        curtailment_by_zone.iloc[scenario_index].to_numpy(),
+        width=bar_width,
+        label=scenario_label,
+    )
+ax.set_xticks(x)
+ax.set_xticklabels(curtailment_zones)
+ax.set_ylabel("Annual curtailed renewable energy (TWh)")
+ax.set_xlabel("Zone")
+ax.set_title(f"Curtailment in {celtic_zone}, z14, and their directly connected zones")
+ax.legend(title="Scenario")
+ax.set_ylim(bottom=0)
+fig.tight_layout()
+fig.savefig(output_plots / f"curtailment_by_zone_{run_label}_z14.svg", bbox_inches="tight")
 plt.show()
 
 ########################################################################################################################################################################################################################################################################
@@ -941,16 +1078,16 @@ fossil_fuel_generation = df["fossil_fuel_generation_TWh"].tolist()
 # for i, (scenario, value) in enumerate(zip(scenarios, fossil_fuel_generation)):
 #     plt.text(i, value + max(fossil_fuel_generation)*0.01, f'{value:.1f}', ha='center', va='bottom', fontsize=12)
 # plt.tight_layout()
-# plt.savefig(output_plots / "fossil_fuel_generation_3_scenarios.svg", bbox_inches="tight")
+# plt.savefig(output_plots / "fossil_fuel_generation_4_scenarios.svg", bbox_inches="tight")
 # plt.show()
 
 # FOSSIL FUEL GENERATION BY TYPE - STACKED BAR CHART
 plt.figure(figsize=(8, 5))
-fossil_fuel_types = ['CCGT', 'OCGT', 'Gas Engines', 'Diesel Engines', 'CHP']
+fossil_fuel_types = ['CCGT', 'OCGT', 'Gas engines', 'Diesel engines', 'CHP']
 gen_ccgt = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["CCGT","Total"]/1e6 if isinstance(x, pd.DataFrame) and "CCGT" in x.index and "Total" in x.columns else 0.0)
 gen_ocgt = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["OCGT","Total"]/1e6 if isinstance(x, pd.DataFrame) and "OCGT" in x.index and "Total" in x.columns else 0.0)
-gen_gas_engines = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["Gas Engines","Total"]/1e6 if isinstance(x, pd.DataFrame) and "Gas Engines" in x.index and "Total" in x.columns else 0.0)
-gen_diesel_engines = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["Diesel Engines","Total"]/1e6 if isinstance(x, pd.DataFrame) and "Diesel Engines" in x.index and "Total" in x.columns else 0.0)
+gen_gas_engines = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["Gas engines","Total"]/1e6 if isinstance(x, pd.DataFrame) and "Gas engines" in x.index and "Total" in x.columns else 0.0)
+gen_diesel_engines = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["Diesel engines","Total"]/1e6 if isinstance(x, pd.DataFrame) and "Diesel engines" in x.index and "Total" in x.columns else 0.0)
 gen_chp = df["dispatch_per_generator_bus"].apply(lambda x: x.loc["CHP","Total"]/1e6 if isinstance(x, pd.DataFrame) and "CHP" in x.index and "Total" in x.columns else 0.0)
 colors = plt.cm.tab10(np.arange(len(fossil_fuel_types)) % 10)
 plt.bar(scenarios, gen_ccgt, color=colors[0], edgecolor='black', linewidth=1.2, label='CCGT')
@@ -964,9 +1101,185 @@ plt.xlabel('Scenario', fontsize=PLOT_AXIS_LABEL_SIZE)
 plt.title('Fossil fuel generation by type', fontsize=PLOT_TITLE_SIZE, fontweight='bold')
 plt.ylim(bottom=0, top=max(fossil_fuel_generation) * 1.1)
 for i, (scenario, value) in enumerate(zip(scenarios, fossil_fuel_generation)):
-    plt.text(i, value + max(fossil_fuel_generation)*0.01, f'{value:.1f}', ha='center', va='bottom', fontsize=12)
+    plt.text(i, value + max(fossil_fuel_generation)*0.01, f'{value:.3f}', ha='center', va='bottom', fontsize=12)
 plt.tight_layout()
-plt.savefig(output_plots / "fossil_fuel_generation_by_type_3_scenarios_z1.svg", bbox_inches="tight")
+plt.savefig(output_plots / f"fossil_fuel_generation_by_type{run_label}.svg", bbox_inches="tight")
 plt.show()
 
+##net annual energy transfer
+resource_transmission_links = {
+    "z1": ["z1-z2"],
+    "z6": ["z6-z7", "z6-z9"],
+}
+selected_links = resource_transmission_links[celtic_zone] + ["z13-z14"]
+
+net_transmission = pd.DataFrame(
+    [
+        (table.loc["energy_south", selected_links]
+         + table.loc["energy_north", selected_links]) / 1e6
+        for table in df["transmitted energy"]
+    ],
+    index=df[scenario_col]
+)
+
+print(net_transmission)
+
+net_transmission.T.plot(
+    kind="bar",
+    figsize=(10, 5),
+    edgecolor="black",
+    linewidth=1.2
+)
+
+plt.axhline(0, color="black", linewidth=0.8)
+plt.ylabel("Net annual energy transfer (TWh)")
+plt.xlabel("Transmission link")
+plt.xticks(rotation=0)
+plt.legend(title="Scenario")
+plt.tight_layout()
+
+plt.savefig(
+    output_plots / f"net_transmission_{run_label}.svg",
+    bbox_inches="tight"
+)
+plt.show()
+
+# TRANSMISSION UTILISATION
+
+congestion_results = {}
+
+for result in results:
+    flows = result["hourly_transmission"]
+    capacities = result["transmission_capacity"]
+    missing_links = [
+        link for link in selected_links
+        if link not in flows.columns or link not in capacities.index
+    ]
+    if missing_links:
+        raise ValueError(
+            f"Transmission results for '{result['scenario']}' are missing "
+            f"selected link(s): {', '.join(missing_links)}."
+        )
+
+    selected_capacities = capacities.reindex(selected_links)
+    if selected_capacities.isna().any() or (selected_capacities <= 0).any():
+        raise ValueError(
+            f"Transmission capacities for '{result['scenario']}' must be positive "
+            "for every selected link."
+        )
+    utilisation = flows[selected_links].abs().div(selected_capacities)
+
+    # Percentage of hours at or above 95% capacity
+    congestion_results[result["scenario"]] = (
+        utilisation >= 0.95
+    ).mean() * 100
+
+congestion_df = pd.DataFrame(congestion_results).reindex(selected_links)
+
+print(congestion_df)
+
+fig, ax = plt.subplots(figsize=(14, 6))
+congestion_df.plot(
+    kind="bar",
+    ax=ax,
+    edgecolor="black",
+)
+unconstrained_links = [
+    link for link in selected_links
+    if results[0]["transmission_capacity"][link] >= 1e9
+]
+if unconstrained_links:
+    ax.set_title(
+        "Modelled unconstrained link(s): " + ", ".join(unconstrained_links)
+    )
+ax.set_ylabel("Hours at or above 95% capacity (%)")
+ax.set_xlabel("Transmission link")
+ax.tick_params(axis="x", rotation=45)
+fig.tight_layout()
+fig.savefig(
+    output_plots / f"transmission_utilization_{run_label}.svg",
+    bbox_inches="tight",
+)
+plt.show()
+plt.close(fig)
+
+# CHANGE IN TRANSMISSION UTILISATION: HYBRID VERSUS FLOATING OFFSHORE WIND
+
+comparison_scenarios = ["Hybrid", "Floating Offshore Wind"]
+missing_scenarios = [
+    scenario for scenario in comparison_scenarios
+    if scenario not in congestion_df.columns
+]
+if missing_scenarios:
+    raise ValueError(
+        "Cannot compare transmission utilization; results are missing "
+        f"scenario(s): {', '.join(missing_scenarios)}."
+    )
+
+difference = congestion_df["Hybrid"] - congestion_df["Floating Offshore Wind"]
+fig, ax = plt.subplots(figsize=(12, 5))
+difference.plot(
+    kind="bar",
+    ax=ax,
+    color=np.where(difference > 0, "red", "steelblue"),
+)
+ax.axhline(0, color="black")
+ax.set_ylabel("Change in near-capacity hours (percentage points)")
+ax.set_xlabel("Transmission link")
+ax.tick_params(axis="x", rotation=45)
+ax.set_title("Change in transmission utilization: Hybrid - Floating Offshore Wind")
+fig.tight_layout()
+fig.savefig(
+    output_plots / f"transmission_utilization_change_hybrid_vs_fow_{run_label}.svg",
+    bbox_inches="tight",
+)
+plt.show()
+plt.close(fig)
+
+# TRANSMISSION DURATION CURVE
+
+for link in selected_links:
+    fig, ax = plt.subplots(figsize=(9, 6))
+    link_capacity = None
+
+    for result in results:
+        flows = result["hourly_transmission"]
+        capacities = result["transmission_capacity"]
+        if link not in flows.columns or link not in capacities.index:
+            raise ValueError(
+                f"Transmission results for '{result['scenario']}' are missing "
+                f"selected link '{link}'."
+            )
+
+        flow = flows[link].abs().dropna().sort_values(ascending=False)
+        hours = np.linspace(0, 100, len(flow))
+        ax.plot(
+            hours,
+            flow.to_numpy() / 1000,
+            label=result["scenario"],
+        )
+        link_capacity = capacities[link]
+
+    if link_capacity < 1e9:
+        ax.axhline(
+            link_capacity / 1000,
+            color="black",
+            linestyle="--",
+            label="Maximum capacity",
+        )
+    else:
+        ax.set_title(f"Transmission duration curve: {link} (modelled unconstrained)")
+
+    ax.set_xlabel("Percentage of annual hours (%)")
+    ax.set_ylabel("Transmission flow (GW)")
+    if link_capacity < 1e9:
+        ax.set_title(f"Transmission duration curve: {link}")
+    ax.legend()
+    fig.tight_layout()
+    fig.savefig(
+        output_plots / f"transmission_duration_{link}_{run_label}.svg",
+        bbox_inches="tight",
+    )
+    plt.show()
+    plt.close(fig)
 # ########################################################################################################################################################################################################################################################################
